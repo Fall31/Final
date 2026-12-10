@@ -66,13 +66,6 @@ jobs:
           terraform_version: 1.9.8
           terraform_wrapper: false   
 
-      - name: Configuración del backend
-        working-directory: terraform
-        run: |
-          cat > backend.hcl <<EOF
-          bucket    = "${{ secrets.TF_STATE_BUCKET }}"
-          endpoints = { s3 = "https://${{ secrets.OCI_NAMESPACE }}.compat.objectstorage.${{ secrets.OCI_REGION }}.oraclecloud.com" }
-          EOF
 
       - name: terraform init
         working-directory: terraform
