@@ -6,16 +6,6 @@ terraform {
     }
   }
 
-  backend "s3" {
-    key                         = "terraform.tfstate"
-    region                      = "sa-santiago-1"
-    use_path_style              = true
-    skip_region_validation      = true
-    skip_credentials_validation = true
-    skip_requesting_account_id  = true
-    skip_metadata_api_check     = true
-    skip_s3_checksum            = true
-  }
 }
 
 provider "oci" {
@@ -43,15 +33,15 @@ data "oci_core_images" "ubuntu" {
 # ---------- Red ----------
 resource "oci_core_vcn" "main" {
   compartment_id = var.compartment_ocid
-  display_name   = "portafolio-vcn"
+  display_name   = "final-vcn"
   cidr_blocks    = ["10.0.0.0/16"]
-  dns_label      = "portafolio"
+  dns_label      = "final"
 }
 
 resource "oci_core_internet_gateway" "igw" {
   compartment_id = var.compartment_ocid
   vcn_id         = oci_core_vcn.main.id
-  display_name   = "portafolio-igw"
+  display_name   = "final-igw"
   enabled        = true
 }
 
@@ -136,7 +126,7 @@ resource "oci_core_subnet" "private" {
 resource "oci_core_instance" "vm" {
   compartment_id      = var.compartment_ocid
   availability_domain = data.oci_identity_availability_domains.ads.availability_domains[0].name
-  display_name        = "portafolio-vm"
+  display_name        = "final-vm"
   shape               = var.shape
 
   # Solo para shapes Flex (A1.Flex):
@@ -172,7 +162,7 @@ data "oci_core_private_ips" "vm" {
 
 resource "oci_core_public_ip" "vm" {
   compartment_id = var.compartment_ocid
-  display_name   = "portafolio-ip"
+  display_name   = "final-ip"
   lifetime       = "RESERVED"
   private_ip_id  = data.oci_core_private_ips.vm.private_ips[0].id
 }
