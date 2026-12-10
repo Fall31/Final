@@ -6,7 +6,7 @@ terraform {
     }
   }
 
-  backend "s3" {
+  backend "s3" .{
     key                         = "final/terraform.tfstate"
     region                      = "sa-santiago-1"
     use_path_style              = true
