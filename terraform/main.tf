@@ -7,7 +7,7 @@ terraform {
   }
 
   backend "s3" {
-    key                         = "portafolio/terraform.tfstate"
+    key                         = "final/terraform.tfstate"
     region                      = "sa-santiago-1"
     use_path_style              = true
     skip_region_validation      = true
