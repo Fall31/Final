@@ -1,178 +1,59 @@
-terraform {
-  required_providers {
-    oci = {
-      source  = "oracle/oci"
-      version = "~> 6.0"
-    }
-  }
-
-  backend "s3" {
-    key                         = "terraform.tfstate"
-    region                      = "sa-santiago-1"
-    use_path_style              = true
-    skip_region_validation      = true
-    skip_credentials_validation = true
-    skip_requesting_account_id  = true
-    skip_metadata_api_check     = true
-    skip_s3_checksum            = true
-  }
-}
-
-provider "oci" {
-  tenancy_ocid     = var.tenancy_ocid
-  user_ocid        = var.user_ocid
-  fingerprint      = var.fingerprint
-  private_key_path = var.private_key_path
-  region           = var.region
-}
-
-# ---------- Datos ----------
-data "oci_identity_availability_domains" "ads" {
-  compartment_id = var.tenancy_ocid
-}
-
-data "oci_core_images" "ubuntu" {
-  compartment_id           = var.compartment_ocid
-  operating_system         = "Canonical Ubuntu"
-  operating_system_version = "24.04"
-  shape                    = var.shape
-  sort_by                  = "TIMECREATED"
-  sort_order               = "DESC"
-}
-
-# ---------- Red ----------
-resource "oci_core_vcn" "main" {
-  compartment_id = var.compartment_ocid
-  display_name   = "final-vcn"
-  cidr_blocks    = ["10.0.0.0/16"]
-  dns_label      = "final"
-}
-
-resource "oci_core_internet_gateway" "igw" {
-  compartment_id = var.compartment_ocid
-  vcn_id         = oci_core_vcn.main.id
-  display_name   = "final-igw"
-  enabled        = true
-}
-
-resource "oci_core_route_table" "public" {
-  compartment_id = var.compartment_ocid
-  vcn_id         = oci_core_vcn.main.id
-  display_name   = "public-rt"
-
-  route_rules {
-    destination       = "0.0.0.0/0"
-    destination_type  = "CIDR_BLOCK"
-    network_entity_id = oci_core_internet_gateway.igw.id
-  }
-}
-
-# La subred privada no tiene salida a internet (útil para futuras bases de datos)
-resource "oci_core_route_table" "private" {
-  compartment_id = var.compartment_ocid
-  vcn_id         = oci_core_vcn.main.id
-  display_name   = "private-rt"
-}
-
-resource "oci_core_security_list" "public" {
-  compartment_id = var.compartment_ocid
-  vcn_id         = oci_core_vcn.main.id
-  display_name   = "public-sl"
-
-  egress_security_rules {
-    destination = "0.0.0.0/0"
-    protocol    = "all"
-  }
-
-  ingress_security_rules {
-    protocol = "6" # TCP
-    source   = var.ssh_allowed_cidr
-    tcp_options {
-      min = 22
-      max = 22
-    }
-  }
-
-  ingress_security_rules {
-    protocol = "6"
-    source   = "0.0.0.0/0"
-    tcp_options {
-      min = 80
-      max = 80
-    }
-  }
-
-  ingress_security_rules {
-    protocol = "6"
-    source   = "0.0.0.0/0"
-    tcp_options {
-      min = 443
-      max = 443
-    }
-  }
-}
-
-resource "oci_core_subnet" "public" {
-  compartment_id    = var.compartment_ocid
-  vcn_id            = oci_core_vcn.main.id
-  display_name      = "public-subnet"
-  cidr_block        = "10.0.1.0/24"
-  route_table_id    = oci_core_route_table.public.id
-  security_list_ids = [oci_core_security_list.public.id]
-  dns_label         = "pub"
-}
-
-resource "oci_core_subnet" "private" {
-  compartment_id             = var.compartment_ocid
-  vcn_id                     = oci_core_vcn.main.id
-  display_name               = "private-subnet"
-  cidr_block                 = "10.0.2.0/24"
-  route_table_id             = oci_core_route_table.private.id
-  prohibit_public_ip_on_vnic = true
-  dns_label                  = "priv"
-}
-
-# ---------- VM ----------
-resource "oci_core_instance" "vm" {
+#recurso para la instancia de compute
+resource "oci_core_instance" "ubuntu-vm" {
   compartment_id      = var.compartment_ocid
-  availability_domain = data.oci_identity_availability_domains.ads.availability_domains[0].name
-  display_name        = "final-vm"
-  shape               = var.shape
-
-  # Solo para shapes Flex (A1.Flex):
-  shape_config {
-    ocpus         = 1
-    memory_in_gbs = 6
-  }
-
+  display_name        = "ubuntu-web-estatica"
+  availability_domain = var.availability_domain
+  shape               = "VM.Standard.E3.Flex"
+  #configuracion de la imagen
   source_details {
     source_type = "image"
-    source_id   = data.oci_core_images.ubuntu.images[0].id
+    source_id   = var.ubuntu_2404_image_ocid
   }
-
+  #configuracion de la red
   create_vnic_details {
-    subnet_id        = oci_core_subnet.public.id
-    assign_public_ip = false # la IP pública reservada se asigna abajo
+    subnet_id        = var.subnet_ocid
+    assign_public_ip = true
+    display_name     = "vnic-ubuntu-web"
+    hostname_label   = "ubuntu-web-vm"
   }
-
+  #metadatos clave ssh y script inline
   metadata = {
-    ssh_authorized_keys = file(var.ssh_public_key_path)
+    ssh_authorized_keys = var.ssh_public_key
+    user_data = base64encode(<<-EOF
+            #!/bin/bash
+            set -ex
+            #actualizar pquetes e instalar nginx
+            apt-get update
+            apt-get install nginx -y
+            sudo apt install ufw -y
+            sudo ufw allow ssh
+            sudo ufw allow "Nginx full"
+            sudo ufw enable
+            #asegurar directorio
+            mkdir -p /var/www/html
+            #copiar el archivo index.html local hacia el servidor
+            cat << "HTML" > /var/www/html/index.html
+            ${file("${path.module}/index.html")}
+            HTML
+            #asignar permisos
+            chown -R www-data:www-data /var/www/html
+            chmod -R 755 /var/www/html
+            #abrir puertos
+            ufw allow 80/tcp || true
+            iptables -I INPUT -p tcp --dport 80 -j ACCEPT || true
+            #asegurar que nginx este inicaido y habilitador
+            systemctl enable nginx
+            systemctl restart nginx
+        EOF
+    )
+  }
+  shape_config {
+    ocpus         = 1
+    memory_in_gbs = 2
   }
 }
-
-# ---------- IP pública reservada (no cambia si reinicias la VM) ----------
-data "oci_core_vnic_attachments" "vm" {
-  compartment_id = var.compartment_ocid
-  instance_id    = oci_core_instance.vm.id
+output "public_ip" {
+  value       = oci_core_instance.ubuntu-vm.public_ip
+  description = "IP PUBLICA de servidor web"
 }
 
-data "oci_core_private_ips" "vm" {
-  vnic_id = data.oci_core_vnic_attachments.vm.vnic_attachments[0].vnic_id
-}
-
-resource "oci_core_public_ip" "vm" {
-  compartment_id = var.compartment_ocid
-  display_name   = "final-ip"
-  lifetime       = "RESERVED"
-  private_ip_id  = data.oci_core_private_ips.vm.private_ips[0].id
-}
