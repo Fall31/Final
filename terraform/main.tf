@@ -6,7 +6,8 @@ terraform {
     }
   }
 
-  backend "s3" {key                         = "final/terraform.tfstate"
+  backend "s3" {
+    key                         = "final/terraform.tfstate"
     region                      = "sa-santiago-1"
     use_path_style              = true
     skip_region_validation      = true
@@ -14,7 +15,6 @@ terraform {
     skip_requesting_account_id  = true
     skip_metadata_api_check     = true
     skip_s3_checksum            = true
-    
   }
 }
 
